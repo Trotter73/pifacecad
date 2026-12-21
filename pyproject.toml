@@ -28,7 +28,7 @@ dependencies = [
 [project.optional-dependencies]
 # Only needed for the infra-red remote (pifacecad.IREventListener). The LCD
 # and buttons work without it.
-ir = ["python-lirc"]
+ir = ["python-lirc @ git+https://github.com/Trotter73/python-lirc"]
 
 [project.urls]
 Homepage = "https://github.com/Trotter73/pifacecad"
