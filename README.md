@@ -48,7 +48,7 @@ a virtualenv. This installs `pifacecad` and the fixed `pifacecommon` fork:
 
 The infra-red remote support is optional and needs the LIRC library
 (`pip install "pifacecad[ir] @ git+https://github.com/Trotter73/pifacecad"`
-once `python-lirc` builds on your system). The LCD and buttons do not need it.
+after `sudo apt install liblirc-dev python3-dev gcc`; it builds the fixed python-lirc fork). The LCD and buttons do not need it.
 
 Install on Raspbian Strech and RaspberryPi 3
 ============================================
