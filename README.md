@@ -33,6 +33,23 @@ Test by running the `sysinfo.py` program:
 
 You will need to [configure the IR receiver](http://pifacecad.readthedocs.org/en/latest/lirc.html).
 
+Install this fork with pip (Raspberry Pi OS Bookworm / Trixie)
+==============================================================
+
+Current Raspberry Pi OS stops `pip` installing into the system Python, so use
+a virtualenv. This installs `pifacecad` and the fixed `pifacecommon` fork:
+
+```
+	$ sudo raspi-config        # Interfacing Options -> SPI -> Yes
+	$ python3 -m venv --system-site-packages ~/piface-venv
+	$ ~/piface-venv/bin/pip install git+https://github.com/Trotter73/pifacecad
+	$ ~/piface-venv/bin/python -c "import pifacecad; pifacecad.PiFaceCAD().lcd.write('Hello')"
+```
+
+The infra-red remote support is optional and needs the LIRC library
+(`pip install "pifacecad[ir] @ git+https://github.com/Trotter73/pifacecad"`
+once `python-lirc` builds on your system). The LCD and buttons do not need it.
+
 Install on Raspbian Strech and RaspberryPi 3
 ============================================
 
