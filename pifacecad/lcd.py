@@ -506,5 +506,95 @@ class LCDBitmap(bytearray):
 
 
 class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
-    """An HD44780 LCD in 4-bit mode."""
-    pass
+    """An HD44780 LCD in 4-bit mode.
+
+    Everything on the LCD hangs off one 8-bit port (GPIOB of the MCP23S17):
+    the four data lines, enable, RW, RS and the backlight. The generic
+    HD44780 code in this module reads the port, changes one bit and writes it
+    back for *every* signal change, which is 14 SPI transfers for one
+    character. This class keeps a copy ("shadow") of the port instead, so it
+    never has to read it, and writes it with one transfer per change: 6
+    transfers per character.
+
+    The enable pulse is still done safely: the data lines and RS are put on
+    the bus in one transfer, enable goes high in the next and low in a third,
+    so the data is stable before, during and after the pulse.
+
+    The shadow assumes nothing else changes GPIOB behind its back. If you
+    write to the port directly (``cad.gpiob.value = ...``), call
+    :meth:`resync_port` afterwards.
+    """
+    # bits of the port that are not data, RS or enable are kept as they are
+    _DATA_MASK = 0x0F
+    _ENABLE_MASK = 1 << PH_PIN_ENABLE
+    _RS_MASK = 1 << PH_PIN_RS
+    _BACKLIGHT_MASK = 1 << PH_PIN_LED_EN
+
+    def __init__(self, control_port, data_port, init_lcd=True):
+        self._port = None  # shadow of GPIOB, read on first use
+        super(PiFaceLCD, self).__init__(control_port, data_port, init_lcd)
+
+    def resync_port(self):
+        """Forget the shadow copy of the port and read it again on next use.
+        Call this if anything other than this object has written GPIOB."""
+        self._port = None
+
+    def _port_value(self):
+        if self._port is None:
+            self._port = self.control_port.value
+        return self._port
+
+    def _write_port(self, value):
+        self._port = value
+        self.control_port.value = value
+
+    def _send_nibble(self, nibble, rs):
+        """Put a nibble (and RS) on the bus and pulse enable."""
+        base = self._port_value() & ~(
+            self._DATA_MASK | self._ENABLE_MASK | self._RS_MASK)
+        value = base | (nibble & self._DATA_MASK)
+        if rs:
+            value |= self._RS_MASK
+        self._write_port(value)  # data and RS settle with enable low
+        self._write_port(value | self._ENABLE_MASK)  # enable high
+        self._write_port(value)  # enable low: the LCD latches the nibble
+
+    def _send_byte_rs(self, b, rs):
+        self._send_nibble((b >> 4) & 0xF, rs)
+        self._send_nibble(b & 0xF, rs)
+
+    def send_command(self, command):
+        self._send_byte_rs(command, 0)
+        time.sleep(SETTLE_DELAY)
+
+    def send_data(self, data):
+        self._send_byte_rs(data, 1)
+        time.sleep(SETTLE_DELAY)
+
+    def send_byte(self, b):
+        """Send a byte with RS as it currently is on the port."""
+        self._send_byte_rs(b, self._port_value() & self._RS_MASK)
+
+    def pulse_clock(self):
+        """Pulse the LCD clock for reading data."""
+        value = self._port_value() & ~self._ENABLE_MASK
+        self._write_port(value | self._ENABLE_MASK)
+        self._write_port(value)
+
+    def _pre_init_sequence(self):
+        # init sequence from p.46 of datasheet, with RS low.
+        time.sleep(0.015)
+        self._send_nibble(0x3, 0)
+        time.sleep(0.0041)
+        self._send_nibble(0x3, 0)
+        time.sleep(0.0001)
+        self._send_nibble(0x3, 0)
+        self._send_nibble(0x2, 0)
+
+    def backlight_on(self):
+        """Turn on the backlight."""
+        self._write_port(self._port_value() | self._BACKLIGHT_MASK)
+
+    def backlight_off(self):
+        """Turn off the backlight."""
+        self._write_port(self._port_value() & ~self._BACKLIGHT_MASK)
