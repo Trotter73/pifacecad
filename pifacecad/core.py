@@ -6,6 +6,7 @@ import pifacecad.lcd
 DEFAULT_SPI_BUS = 0
 DEFAULT_SPI_CHIP_SELECT = 1
 NUM_SWITCHES = 8
+DEFAULT_SPI_SPEED_HZ = 100000  # the MCP23S17 can go to ~5MHz at 3.3V
 
 
 class NoPiFaceCADDetectedError(Exception):
@@ -31,13 +32,18 @@ class PiFaceCAD(pifacecommon.mcp23s17.MCP23S17,
     1
     >>> cad.lcd.write("Hello, PiFaceLCD!")
     >>> cad.lcd.backlight_on()
+
+    The SPI clock defaults to 100kHz. The LCD updates faster with a quicker
+    clock; ``PiFaceCAD(speed_hz=1000000)`` is a good thing to try.
     """
     def __init__(self,
                  hardware_addr=0,
                  bus=DEFAULT_SPI_BUS,
                  chip_select=DEFAULT_SPI_CHIP_SELECT,
-                 init_board=True):
-        super(PiFaceCAD, self).__init__(hardware_addr, bus, chip_select)
+                 init_board=True,
+                 speed_hz=DEFAULT_SPI_SPEED_HZ):
+        super(PiFaceCAD, self).__init__(
+            hardware_addr, bus, chip_select, speed_hz=speed_hz)
 
         self.switch_port = pifacecommon.mcp23s17.MCP23S17RegisterNeg(
             pifacecommon.mcp23s17.GPIOA, self)
