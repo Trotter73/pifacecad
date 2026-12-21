@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pifacecad"
+dynamic = ["version"]
+description = "The PiFace Control And Display module."
+readme = "README.md"
+requires-python = ">=3.7"
+license = {text = "GPL-3.0-or-later"}
+authors = [{name = "Thomas Preston", email = "thomas.preston@openlx.org.uk"}]
+keywords = ["piface", "cad", "control", "display", "raspberrypi", "openlx"]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+# Installing from git picks up the fixed pifacecommon fork in one go. (PyPI
+# rejects direct references; if you publish this, change it to
+# "pifacecommon>=4.2.2".)
+dependencies = [
+    "pifacecommon @ git+https://github.com/Trotter73/pifacecommon",
+]
+
+[project.optional-dependencies]
+# Only needed for the infra-red remote (pifacecad.IREventListener). The LCD
+# and buttons work without it.
+ir = ["python-lirc"]
+
+[project.urls]
+Homepage = "https://github.com/Trotter73/pifacecad"
+Upstream = "https://github.com/piface/pifacecad"
+
+[tool.setuptools]
+packages = ["pifacecad", "pifacecad.tools"]
+license-files = ["COPYING"]
+
+[tool.setuptools.dynamic]
+version = {attr = "pifacecad.version.__version__"}

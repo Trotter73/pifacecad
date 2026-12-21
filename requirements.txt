@@ -1,2 +1,1 @@
-pifacecommon==4.0.0
-python-lirc==1.2.1
+pifacecommon @ git+https://github.com/Trotter73/pifacecommon

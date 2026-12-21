@@ -1,1 +1,3 @@
 include CHANGELOG COPYING README.md
+recursive-include bin *
+recursive-include tests *
