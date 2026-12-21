@@ -1,8 +1,20 @@
 import threading
 import multiprocessing
 import multiprocessing.queues
-import lirc
 import pifacecommon.interrupts
+
+# The IR remote support needs the python-lirc module, which in turn needs the
+# LIRC C library. Most users only want the LCD and buttons, so don't make
+# `import pifacecad` fail when it isn't installed; complain only if someone
+# actually tries to use the IR listener.
+try:
+    import lirc
+except ImportError:
+    lirc = None
+
+IR_UNAVAILABLE_MESSAGE = (
+    "IR remote support needs the 'python-lirc' module (and the LIRC library, "
+    "e.g. 'sudo apt install liblirc-dev'), which is not installed.")
 
 
 class IREvent(object):
@@ -33,6 +45,8 @@ class IREventListener(object):
     TERMINATE_SIGNAL = "astalavista"
 
     def __init__(self, prog, lircrc=None):
+        if lirc is None:
+            raise ImportError(IR_UNAVAILABLE_MESSAGE)
         self.prog = prog
         self.lircrc = lircrc
         self.ir_function_maps = list()
