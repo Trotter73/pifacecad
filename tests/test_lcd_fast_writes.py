@@ -5,6 +5,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_hardware import FakePiFaceCAD  # noqa: E402
@@ -95,6 +96,60 @@ class LCDTests(unittest.TestCase):
         self.lcd.write("x" * 16)
         # one set_ddram_address command + 16 characters, 6 transfers each
         self.assertEqual(self.hw.transfers, 17 * 6)
+
+    def test_one_system_call_per_byte_and_per_write(self):
+        self.lcd.clear()
+        self.hw.calls = 0
+        self.lcd.send_data(0x41)
+        self.assertEqual(self.hw.calls, 1)
+        self.hw.calls = 0
+        self.lcd.write("x" * 16)  # address command + 16 characters
+        self.assertEqual(self.hw.calls, 1)
+
+    def test_batched_block_sends_both_rows_in_one_call(self):
+        self.lcd.clear()
+        self.hw.calls = 0
+        with self.lcd.batched():
+            self.lcd.set_cursor(0, 0)
+            self.lcd.write("top row")
+            self.lcd.set_cursor(0, 1)
+            self.lcd.write("bottom row")
+            self.assertEqual(self.hw.calls, 0)  # nothing sent yet
+        self.assertEqual(self.hw.calls, 1)
+        row0, row1 = self.hw.lcd.rows()
+        self.assertEqual((row0.rstrip(), row1.rstrip()), ("top row", "bottom row"))
+        self.assertClean()
+
+    def test_every_byte_ends_with_the_settle_delay(self):
+        self.lcd.clear()
+        self.hw.byte_end_delays[:] = []
+        self.lcd.write("hello")
+        self.assertEqual(len(self.hw.byte_end_delays), 6)  # address + 5
+        self.assertTrue(all(d >= 37 for d in self.hw.byte_end_delays),
+                        self.hw.byte_end_delays)
+
+    def test_exception_inside_batch_sends_nothing_and_resyncs(self):
+        self.lcd.clear()
+        before = self.hw.transfers
+        with self.assertRaises(RuntimeError):
+            with self.lcd.batched():
+                self.lcd.send_data(0x41)
+                raise RuntimeError("boom")
+        self.assertEqual(self.hw.transfers, before)
+        self.lcd.write("ok")  # still works afterwards
+        self.assertTrue(self.hw.lcd.rows()[0].startswith("ok"))
+        self.assertClean()
+
+    def test_falls_back_without_write_many(self):
+        # an older pifacecommon has no write_many: same result, one call each
+        import pifacecommon.mcp23s17 as mcp
+        with mock.patch.object(mcp.MCP23S17, "write_many", None, create=True):
+            self.lcd.clear()
+            self.hw.calls = 0
+            self.lcd.write("fallback")
+            self.assertEqual(self.hw.calls, 9 * 6)
+        self.assertTrue(self.hw.lcd.rows()[0].startswith("fallback"))
+        self.assertClean()
 
     def test_resync_after_direct_port_write(self):
         self.lcd.backlight_on()

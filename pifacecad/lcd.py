@@ -1,4 +1,5 @@
 import math
+import contextlib
 import time
 import pifacecommon.mcp23s17
 
@@ -520,6 +521,13 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
     the bus in one transfer, enable goes high in the next and low in a third,
     so the data is stable before, during and after the pulse.
 
+    The transfers for a character (or for a whole :meth:`write`) are also
+    sent to the kernel in a single system call, as separate SPI transactions,
+    because on a slow Raspberry Pi the Python and system call overhead of each
+    transfer costs far more than the transfer itself. Needs a pifacecommon
+    with ``write_many``; with an older one it falls back to one call per
+    transfer.
+
     The shadow assumes nothing else changes GPIOB behind its back. If you
     write to the port directly (``cad.gpiob.value = ...``), call
     :meth:`resync_port` afterwards.
@@ -529,9 +537,12 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
     _ENABLE_MASK = 1 << PH_PIN_ENABLE
     _RS_MASK = 1 << PH_PIN_RS
     _BACKLIGHT_MASK = 1 << PH_PIN_LED_EN
+    # most commands/data need 37us after the enable pulse; a little extra
+    _SETTLE_US = 40
 
     def __init__(self, control_port, data_port, init_lcd=True):
         self._port = None  # shadow of GPIOB, read on first use
+        self._pending = None  # (value, delay_us) writes held back by batched()
         super(PiFaceLCD, self).__init__(control_port, data_port, init_lcd)
 
     def resync_port(self):
@@ -539,47 +550,98 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
         Call this if anything other than this object has written GPIOB."""
         self._port = None
 
+    @contextlib.contextmanager
+    def batched(self):
+        """Send everything written inside the ``with`` block in one go.
+
+        Use it around several LCD calls to update the display with one system
+        call, e.g. ``with lcd.batched(): lcd.set_cursor(0, 0); lcd.write(a)``.
+        Blocks may be nested; the outermost one sends. Don't use it around
+        :meth:`clear` or :meth:`home`, which have to wait for the LCD.
+        """
+        if self._pending is not None:  # already batching: the outer one sends
+            yield
+            return
+        self._pending = []
+        try:
+            yield
+        except BaseException:
+            self._pending = None
+            self._port = None  # what reached the port is no longer known
+            raise
+        pending, self._pending = self._pending, None
+        self._flush(pending)
+
+    def _flush(self, writes):
+        if not writes:
+            return
+        chip = self.control_port.chip
+        address = self.control_port.address
+        many = getattr(chip, "write_many", None)
+        if many is not None:
+            many([(value, address) for value, _ in writes],
+                 [delay for _, delay in writes])
+        else:  # older pifacecommon: one call per transfer
+            for value, delay in writes:
+                chip.write(value, address)
+                if delay:
+                    time.sleep(delay / 1000000.0)
+
     def _port_value(self):
         if self._port is None:
             self._port = self.control_port.value
         return self._port
 
-    def _write_port(self, value):
+    def _write_port(self, value, delay_us=0):
         self._port = value
-        self.control_port.value = value
+        if self._pending is not None:
+            self._pending.append((value, delay_us))
+        else:
+            self._flush([(value, delay_us)])
 
-    def _send_nibble(self, nibble, rs):
+    def _send_nibble(self, nibble, rs, delay_us=0):
         """Put a nibble (and RS) on the bus and pulse enable."""
         base = self._port_value() & ~(
             self._DATA_MASK | self._ENABLE_MASK | self._RS_MASK)
         value = base | (nibble & self._DATA_MASK)
         if rs:
             value |= self._RS_MASK
-        self._write_port(value)  # data and RS settle with enable low
-        self._write_port(value | self._ENABLE_MASK)  # enable high
-        self._write_port(value)  # enable low: the LCD latches the nibble
+        with self.batched():
+            self._write_port(value)  # data and RS settle with enable low
+            self._write_port(value | self._ENABLE_MASK)  # enable high
+            # enable low: the LCD latches the nibble
+            self._write_port(value, delay_us)
 
-    def _send_byte_rs(self, b, rs):
-        self._send_nibble((b >> 4) & 0xF, rs)
-        self._send_nibble(b & 0xF, rs)
+    def _send_byte_rs(self, b, rs, delay_us=0):
+        with self.batched():
+            self._send_nibble((b >> 4) & 0xF, rs)
+            self._send_nibble(b & 0xF, rs, delay_us)
 
     def send_command(self, command):
-        self._send_byte_rs(command, 0)
-        time.sleep(SETTLE_DELAY)
+        self._send_byte_rs(command, 0, self._SETTLE_US)
 
     def send_data(self, data):
-        self._send_byte_rs(data, 1)
-        time.sleep(SETTLE_DELAY)
+        self._send_byte_rs(data, 1, self._SETTLE_US)
 
     def send_byte(self, b):
         """Send a byte with RS as it currently is on the port."""
         self._send_byte_rs(b, self._port_value() & self._RS_MASK)
 
+    def write(self, text):
+        """Writes a string to the LCD screen.
+
+        :param text: The text that will be written.
+        :type text: string
+        """
+        with self.batched():  # all of the text in one system call
+            super(PiFaceLCD, self).write(text)
+
     def pulse_clock(self):
         """Pulse the LCD clock for reading data."""
         value = self._port_value() & ~self._ENABLE_MASK
-        self._write_port(value | self._ENABLE_MASK)
-        self._write_port(value)
+        with self.batched():
+            self._write_port(value | self._ENABLE_MASK)
+            self._write_port(value)
 
     def _pre_init_sequence(self):
         # init sequence from p.46 of datasheet, with RS low.
