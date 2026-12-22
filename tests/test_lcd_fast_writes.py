@@ -84,27 +84,28 @@ class LCDTests(unittest.TestCase):
         self.assertTrue(self.hw.lcd.rows()[0].startswith("keep me!?"))
         self.assertClean()
 
-    def test_no_reads_while_writing(self):
+    def test_one_read_per_call_not_per_signal(self):
         self.lcd.clear()
         self.hw.reads = 0
         self.lcd.write("x" * 16)
-        self.assertEqual(self.hw.reads, 0)
+        self.assertEqual(self.hw.reads, 1)
 
     def test_transfers_per_character(self):
         self.lcd.clear()
         self.hw.transfers = 0
         self.lcd.write("x" * 16)
-        # one set_ddram_address command + 16 characters, 6 transfers each
-        self.assertEqual(self.hw.transfers, 17 * 6)
+        # one set_ddram_address command + 16 characters, 6 transfers each,
+        # plus the single read of the port at the start of the call
+        self.assertEqual(self.hw.transfers, 17 * 6 + 1)
 
     def test_one_system_call_per_byte_and_per_write(self):
         self.lcd.clear()
         self.hw.calls = 0
         self.lcd.send_data(0x41)
-        self.assertEqual(self.hw.calls, 1)
+        self.assertEqual(self.hw.calls, 2)  # read the port, send the byte
         self.hw.calls = 0
         self.lcd.write("x" * 16)  # address command + 16 characters
-        self.assertEqual(self.hw.calls, 1)
+        self.assertEqual(self.hw.calls, 2)
 
     def test_batched_block_sends_both_rows_in_one_call(self):
         self.lcd.clear()
@@ -114,8 +115,8 @@ class LCDTests(unittest.TestCase):
             self.lcd.write("top row")
             self.lcd.set_cursor(0, 1)
             self.lcd.write("bottom row")
-            self.assertEqual(self.hw.calls, 0)  # nothing sent yet
-        self.assertEqual(self.hw.calls, 1)
+            self.assertEqual(self.hw.calls, 1)  # only the port read so far
+        self.assertEqual(self.hw.calls, 2)
         row0, row1 = self.hw.lcd.rows()
         self.assertEqual((row0.rstrip(), row1.rstrip()), ("top row", "bottom row"))
         self.assertClean()
@@ -130,12 +131,12 @@ class LCDTests(unittest.TestCase):
 
     def test_exception_inside_batch_sends_nothing_and_resyncs(self):
         self.lcd.clear()
-        before = self.hw.transfers
+        before = self.hw.writes
         with self.assertRaises(RuntimeError):
             with self.lcd.batched():
                 self.lcd.send_data(0x41)
                 raise RuntimeError("boom")
-        self.assertEqual(self.hw.transfers, before)
+        self.assertEqual(self.hw.writes, before)  # nothing was written
         self.lcd.write("ok")  # still works afterwards
         self.assertTrue(self.hw.lcd.rows()[0].startswith("ok"))
         self.assertClean()
@@ -147,17 +148,32 @@ class LCDTests(unittest.TestCase):
             self.lcd.clear()
             self.hw.calls = 0
             self.lcd.write("fallback")
-            self.assertEqual(self.hw.calls, 9 * 6)
+            self.assertEqual(self.hw.calls, 9 * 6 + 1)
         self.assertTrue(self.hw.lcd.rows()[0].startswith("fallback"))
         self.assertClean()
 
-    def test_resync_after_direct_port_write(self):
+    def test_direct_port_writes_are_noticed_without_resync(self):
         self.lcd.backlight_on()
         self.cad.gpiob.value = 0  # someone else clears the whole port
-        self.lcd.resync_port()
         self.lcd.send_data(0x41)
-        self.assertFalse(self.hw.backlight)
+        self.assertFalse(self.hw.backlight)  # not forced back on from a stale copy
         self.assertClean()
+
+    def test_backlight_set_directly_survives_text_writes(self):
+        self.lcd.write("a")
+        self.cad.gpiob.bits[7].value = 1  # app switches backlight on by itself
+        self.lcd.write("b")
+        self.assertTrue(self.hw.backlight)
+        self.assertTrue(self.hw.lcd.rows()[0].startswith("ab"))
+
+    def test_data_port_then_pulse_clock_still_works(self):
+        self.lcd.data_port.value = 0x5  # old-style direct use
+        self.lcd.pulse_clock()
+        self.assertEqual(self.hw.regs[0x13] & 0x0F, 0x5)
+        self.assertClean()
+
+    def test_resync_port_still_exists(self):
+        self.lcd.resync_port()
 
     def test_pulse_clock_still_works(self):
         before = self.hw.writes

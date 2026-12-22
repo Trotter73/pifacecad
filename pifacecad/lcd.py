@@ -528,9 +528,10 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
     with ``write_many``; with an older one it falls back to one call per
     transfer.
 
-    The shadow assumes nothing else changes GPIOB behind its back. If you
-    write to the port directly (``cad.gpiob.value = ...``), call
-    :meth:`resync_port` afterwards.
+    The copy of the port is refreshed (one read) at the start of every public
+    call, so code that also changes GPIOB directly (``cad.gpiob.value = ...``,
+    ``data_port``, ``control_port``) between LCD calls keeps working. Only a
+    change made *during* a :meth:`batched` block is not seen.
     """
     # bits of the port that are not data, RS or enable are kept as they are
     _DATA_MASK = 0x0F
@@ -546,8 +547,9 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
         super(PiFaceLCD, self).__init__(control_port, data_port, init_lcd)
 
     def resync_port(self):
-        """Forget the shadow copy of the port and read it again on next use.
-        Call this if anything other than this object has written GPIOB."""
+        """Forget the copy of the port and read it again on next use. This
+        now happens at the start of every call anyway; it is kept for code
+        that already calls it."""
         self._port = None
 
     @contextlib.contextmanager
@@ -562,6 +564,10 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
         if self._pending is not None:  # already batching: the outer one sends
             yield
             return
+        # Anything else may have changed the port since we last looked (the
+        # backlight bit, say, or the data lines via data_port), so read it
+        # afresh once per call. Still one read instead of one per signal.
+        self._port = None
         self._pending = []
         try:
             yield
@@ -601,12 +607,12 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
 
     def _send_nibble(self, nibble, rs, delay_us=0):
         """Put a nibble (and RS) on the bus and pulse enable."""
-        base = self._port_value() & ~(
-            self._DATA_MASK | self._ENABLE_MASK | self._RS_MASK)
-        value = base | (nibble & self._DATA_MASK)
-        if rs:
-            value |= self._RS_MASK
         with self.batched():
+            base = self._port_value() & ~(
+                self._DATA_MASK | self._ENABLE_MASK | self._RS_MASK)
+            value = base | (nibble & self._DATA_MASK)
+            if rs:
+                value |= self._RS_MASK
             self._write_port(value)  # data and RS settle with enable low
             self._write_port(value | self._ENABLE_MASK)  # enable high
             # enable low: the LCD latches the nibble
@@ -625,7 +631,8 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
 
     def send_byte(self, b):
         """Send a byte with RS as it currently is on the port."""
-        self._send_byte_rs(b, self._port_value() & self._RS_MASK)
+        with self.batched():
+            self._send_byte_rs(b, self._port_value() & self._RS_MASK)
 
     def write(self, text):
         """Writes a string to the LCD screen.
@@ -638,8 +645,8 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
 
     def pulse_clock(self):
         """Pulse the LCD clock for reading data."""
-        value = self._port_value() & ~self._ENABLE_MASK
         with self.batched():
+            value = self._port_value() & ~self._ENABLE_MASK
             self._write_port(value | self._ENABLE_MASK)
             self._write_port(value)
 
@@ -655,8 +662,10 @@ class PiFaceLCD(HD44780LCD, HD44780LCD4bitModeMixIn):
 
     def backlight_on(self):
         """Turn on the backlight."""
-        self._write_port(self._port_value() | self._BACKLIGHT_MASK)
+        with self.batched():
+            self._write_port(self._port_value() | self._BACKLIGHT_MASK)
 
     def backlight_off(self):
         """Turn off the backlight."""
-        self._write_port(self._port_value() & ~self._BACKLIGHT_MASK)
+        with self.batched():
+            self._write_port(self._port_value() & ~self._BACKLIGHT_MASK)
