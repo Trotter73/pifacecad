@@ -1,8 +1,8 @@
 Change Log
 ==========
 
-Unreleased (Trotter73 fork)
----------------------------
+v2.1.0 (Trotter73 fork)
+-----------------------
 - Make the `lirc` import optional: the LCD and buttons work without it, and
   `IREventListener` raises an `ImportError` naming `python-lirc` when created.
 - Faster LCD writes: keep a copy of the port (6 SPI transfers per character
@@ -16,6 +16,11 @@ Unreleased (Trotter73 fork)
 - Package with setuptools via `pyproject.toml`; the `ir` extra installs the
   python-lirc fork. Requires Trotter73/pifacecommon.
 - Python 2 is no longer supported.
+- Docs: IR setup rewritten for current Raspberry Pi OS (gpio-ir overlay, kernel
+  keymap, lircd with the devinput driver); installation instructions use pip
+  from GitHub.
+- Remove the obsolete `lirc_rpi` setup scripts (`bin/setup_pifacecad_lirc.sh`,
+  `bin/setup-lirc.py`, `bin/lirc_hardware.conf`) and a stray empty log file.
 
 v2.0.8
 ------
