@@ -50,16 +50,111 @@ Contrast is adjusted with a screwdriver and the screw by the IR node.
 Infra-red remote (optional)
 ---------------------------
 
-The LCD and buttons do not need this. For the IR receiver you need the LIRC
-library and the [python-lirc fork](https://github.com/Trotter73/python-lirc),
-which the `ir` extra installs:
+The LCD and buttons do not need this. The steps below were tried on Raspberry
+Pi OS Trixie (32-bit) with a PiFace CAD and ordinary NEC remotes. The old
+instructions on the upstream documentation page and `bin/setup_pifacecad_lirc.sh`
+use the `lirc_rpi` module and `/etc/lirc/hardware.conf`, which current kernels
+and LIRC no longer use, so don't follow those.
 
-    $ sudo apt install gcc python3-dev liblirc-dev lirc
+The idea is to let the kernel decode the remote and have LIRC read the key
+events (the `devinput` driver). That avoids `irrecord`, which struggled with the
+timings from this receiver.
+
+**1. Enable the receiver.** On the PiFace CAD it is on GPIO 23. Add this to the
+end of `/boot/firmware/config.txt` and reboot:
+
+    dtoverlay=gpio-ir,gpio_pin=23
+
+`sudo ir-keytable` (from `sudo apt install ir-keytable`) should now list a
+`gpio_ir_recv` device with `/dev/lirc0`, and note its `Input device`
+(`/dev/input/event0` here).
+
+**2. Install the software.**
+
+    $ sudo apt install gcc python3-dev liblirc-dev lirc ir-keytable
     $ sudo pip3 install "pifacecad[ir] @ git+https://github.com/Trotter73/pifacecad"
 
-Then [configure the IR receiver](http://pifacecad.readthedocs.org/en/latest/lirc.html).
-Without python-lirc, `pifacecad.IREventListener(...)` raises an `ImportError`
-saying what to install when you create it; importing `pifacecad` still works.
+**3. Find your remote's codes.** Let the kernel decode it and press buttons:
+
+    $ sudo systemctl stop lircd.socket lircd
+    $ sudo ir-keytable -p all -t
+
+You should see lines like `lirc protocol(nec): scancode = 0x411`. Ctrl-C to stop.
+
+**4. Give the codes names.** Create `/etc/rc_keymaps/pifacecad.toml`, with one
+line per button (use the protocol and scancodes you saw):
+
+    [[protocols]]
+    name = "pifacecad"
+    protocol = "nec"
+    [protocols.scancodes]
+    0x411 = "KEY_1"
+    0x412 = "KEY_2"
+    0x413 = "KEY_3"
+    0x414 = "KEY_4"
+
+The names are the Linux key names (`ir-keytable` lists them; see also
+`irrecord --list-namespace`). To have it loaded automatically, edit
+`/etc/rc_maps.cfg` and change the stock line for `rc-rc6-mce`, which is the
+default keymap of the `gpio_ir_recv` driver, so that it uses your file:
+
+    *       rc-rc6-mce               pifacecad.toml
+
+Apply it now without rebooting, and check with the second command:
+
+    $ sudo ir-keytable -c
+    $ sudo ir-keytable -a /etc/rc_maps.cfg -s rc0
+    $ sudo ir-keytable -t
+
+Pressing a mapped button should print `EV_KEY ... KEY_1`.
+
+**5. Point LIRC at the key events.** In `/etc/lirc/lirc_options.conf` set:
+
+    driver = devinput
+    device = /dev/input/event0
+
+using the input device from step 1. The stock `devinput.lircd.conf` in
+`/etc/lirc/lircd.conf.d/` supplies the button names; you don't need to record a
+remote. Restart in this order (the `lircd` service deletes `/run/lirc/`, and with
+it the socket, whenever it stops, so the socket unit has to be started again):
+
+    $ sudo systemctl stop lircd.socket lircd
+    $ sudo systemctl start lircd.socket
+
+**6. Test.** `irw` should print a line for each button press:
+
+    $ irw
+    0000000080010002 00 KEY_1 devinput-32
+
+Then create `~/.lircrc` mapping a key to a string for your program:
+
+    begin
+      button = KEY_1
+      prog = myprogram
+      config = one
+    end
+
+and check the Python bindings (press the button when it waits):
+
+    $ python3 -c "import lirc; lirc.init('myprogram'); print(lirc.nextcode()); lirc.deinit()"
+    ['one']
+
+`pifacecad.IREventListener(prog="myprogram")` calls the function you
+`register()` for each `config` string, for example:
+
+    import pifacecad
+    cad = pifacecad.PiFaceCAD()
+    listener = pifacecad.IREventListener(prog="myprogram")
+    listener.register("one", lambda event: cad.lcd.write("one"))
+    listener.activate()
+    input("Press 1 on the remote, then Enter to stop\n")
+    listener.deactivate()
+
+Without python-lirc, creating an `IREventListener` raises an `ImportError`
+saying what to install; importing `pifacecad` still works.
+
+If `irw` is silent after a reboot, check that `sudo ir-keytable` still shows
+`gpio_ir_recv` on `rc0` and the same input device, since those numbers can change.
 
 Changes from upstream
 =====================
