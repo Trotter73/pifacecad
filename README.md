@@ -139,10 +139,19 @@ and check the Python bindings (press the button when it waits):
     $ python3 -c "import lirc; lirc.init('myprogram'); print(lirc.nextcode()); lirc.deinit()"
     ['one']
 
-`pifacecad.IREventListener(prog="myprogram")` then calls the function you
-`register()` for each `config` string. Without python-lirc it raises an
-`ImportError` saying what to install when you create it; importing `pifacecad`
-still works.
+`pifacecad.IREventListener(prog="myprogram")` calls the function you
+`register()` for each `config` string, for example:
+
+    import pifacecad
+    cad = pifacecad.PiFaceCAD()
+    listener = pifacecad.IREventListener(prog="myprogram")
+    listener.register("one", lambda event: cad.lcd.write("one"))
+    listener.activate()
+    input("Press 1 on the remote, then Enter to stop\n")
+    listener.deactivate()
+
+Without python-lirc, creating an `IREventListener` raises an `ImportError`
+saying what to install; importing `pifacecad` still works.
 
 If `irw` is silent after a reboot, check that `sudo ir-keytable` still shows
 `gpio_ir_recv` on `rc0` and the same input device, since those numbers can change.
