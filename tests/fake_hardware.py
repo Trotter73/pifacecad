@@ -91,6 +91,9 @@ class FakePiFaceCAD(object):
         self.lcd = FakeLCD()
         self.violations = []
         self.transfers = 0
+        self.calls = 0  # system calls: one per spisend / spisend_many
+        self.delay = 0  # delay_usecs of the transfer being handled
+        self.byte_end_delays = []  # delay after the last E-fall of each byte
         self.reads = 0
         self.writes = 0
         self.speeds = []
@@ -100,6 +103,7 @@ class FakePiFaceCAD(object):
         Irq = pifacecommon.interrupts.GPIOInterruptDevice
         self._orig = (pifacecommon.spi.SPIDevice.open_fd,
                       pifacecommon.spi.SPIDevice.spisend,
+                      getattr(pifacecommon.spi.SPIDevice, "spisend_many", None),
                       Irq.gpio_interrupts_enable,
                       Irq.gpio_interrupts_disable)
         hw = self
@@ -110,22 +114,40 @@ class FakePiFaceCAD(object):
             dev.fd = -1
 
         def spisend(dev, data):
+            hw.calls += 1
             hw.speeds.append(dev.speed_hz)
-            return hw.transfer(bytes(bytearray(data)))
+            return hw.transfer(bytes(bytearray(data)), count_call=False)
+
+        def spisend_many(dev, frames, delays=None):
+            hw.calls += 1
+            delays = delays or [0] * len(frames)
+            hw.speeds.append(dev.speed_hz)
+            out = []
+            for frame, delay in zip(frames, delays):
+                hw.delay = delay
+                out.append(hw.transfer(bytes(bytearray(frame)), count_call=False))
+            hw.delay = 0
+            return out
 
         pifacecommon.spi.SPIDevice.open_fd = open_fd
         pifacecommon.spi.SPIDevice.spisend = spisend
+        pifacecommon.spi.SPIDevice.spisend_many = spisend_many
         return self
 
     def __exit__(self, *exc):
         Irq = pifacecommon.interrupts.GPIOInterruptDevice
         (pifacecommon.spi.SPIDevice.open_fd,
          pifacecommon.spi.SPIDevice.spisend,
+         many,
          Irq.gpio_interrupts_enable,
          Irq.gpio_interrupts_disable) = self._orig
+        if many is None:
+            del pifacecommon.spi.SPIDevice.spisend_many
+        else:
+            pifacecommon.spi.SPIDevice.spisend_many = many
 
     # --- the chip
-    def transfer(self, data):
+    def transfer(self, data, count_call=True):
         self.transfers += 1
         ctrl, addr, value = bytearray(data)
         if ctrl & 1:  # read
@@ -148,7 +170,10 @@ class FakePiFaceCAD(object):
                 "data/RS changed in the same transfer as an E edge "
                 "(old=%#04x new=%#04x)" % (old, new))
         if old & E and not new & E:  # falling edge latches the nibble
+            was_second = self.lcd.pending_hi is not None
             self.lcd.nibble(new & DATA, bool(new & RS), self.violations)
+            if was_second and self.lcd.four_bit:
+                self.byte_end_delays.append(self.delay)
 
     @property
     def backlight(self):
