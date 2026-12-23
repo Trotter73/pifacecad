@@ -1,6 +1,22 @@
 Change Log
 ==========
 
+Unreleased (Trotter73 fork)
+---------------------------
+- Make the `lirc` import optional: the LCD and buttons work without it, and
+  `IREventListener` raises an `ImportError` naming `python-lirc` when created.
+- Faster LCD writes: keep a copy of the port (6 SPI transfers per character
+  instead of 14), send each character or `write()` to the kernel in one system
+  call, re-reading the port at the start of every public call so code that
+  changes it directly keeps working. 16-character row on an original Pi B:
+  258 ms wall / 187 ms CPU down to 64 ms / 35 ms.
+- Add `lcd.batched()` to send several LCD calls in one go. `resync_port()` is
+  kept but is no longer needed.
+- Add `speed_hz` to `PiFaceCAD()` (default 100000).
+- Package with setuptools via `pyproject.toml`; the `ir` extra installs the
+  python-lirc fork. Requires Trotter73/pifacecommon.
+- Python 2 is no longer supported.
+
 v2.0.8
 ------
 - Updated LIRC setup script so that it works for Kernel >= v3.18.5+
