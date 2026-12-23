@@ -51,10 +51,10 @@ Infra-red remote (optional)
 ---------------------------
 
 The LCD and buttons do not need this. The steps below were tried on Raspberry
-Pi OS Trixie (32-bit) with a PiFace CAD and ordinary NEC remotes. The old
-instructions on the upstream documentation page and `bin/setup_pifacecad_lirc.sh`
-use the `lirc_rpi` module and `/etc/lirc/hardware.conf`, which current kernels
-and LIRC no longer use, so don't follow those.
+Pi OS Trixie (32-bit) with a PiFace CAD and ordinary NEC remotes. The
+instructions for the old `lirc_rpi` module and `/etc/lirc/hardware.conf` (in the
+upstream documentation, and the `bin/setup_pifacecad_lirc.sh` script that used
+to be here) don't work on current kernels and LIRC, so don't follow those.
 
 The idea is to let the kernel decode the remote and have LIRC read the key
 events (the `devinput` driver). That avoids `irrecord`, which struggled with the

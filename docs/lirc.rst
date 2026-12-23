@@ -17,111 +17,115 @@ LIRC looks something like this:
 
 Setting up the Infrared Receiver
 ================================
-Download and run the setup script::
 
-    $ wget https://raw.github.com/piface/pifacecad/master/bin/setup_pifacecad_lirc.sh
-    $ chmod +x setup_pifacecad_lirc.sh
-    $ sudo ./setup_pifacecad_lirc.sh
-
-Alternatively you can set up the receiver manually.
-
-.. note:: The following instructions are for a manual set up of the above
-          script. If you have run the script above, you can skip straight
-          to :ref:`configuring-lirc`.
-
-First, install lirc::
-
-    $ sudo apt-get install lirc
-
-The latest version of Raspbian should contain the ``lirc_rpi`` kernel module.
-It allows you to specify which GPIO pin the Infrared Receiver is attached to.
-On PiFace CAD, the Infrared Receiver is connected to GPIO pin 23. To load the
-module type::
-
-    $ sudo modprobe lirc_rpi gpio_in_pin=23
-
-You can test that it works with the ``mode2`` program::
-
-    $ sudo kill $(pidof lirc)  # stop lirc using /dev/lirc0
-    $ mode2 -d /dev/lirc0
-
-If, after pressing some buttons, you get a series of pulse/space lengths then
-your Infrared Receiver is working. To make sure that the module is loaded
-each time you boot you need one of two files depedning on which kernel
-version you are using.
-
-If you're using a kernel older than v3.18 then add the following lines to ``/etc/modules``::
-
-    lirc_dev
-    lirc_rpi gpio_in_pin=23
-
-If you're using a kernel newer than v3.18 then add the following line to ``/boot/config.txt``::
-
-    dtoverlay=lirc-rpi,gpio_in_pin=23,gpio_in_pull=high
-
-Update ``/etc/lirc/hardware.conf`` to contain the following::
-
-    # /etc/lirc/hardware.conf
-    #
-    # Arguments which will be used when launching lircd
-    LIRCD_ARGS="--uinput"
-
-    #Don't start lircmd even if there seems to be a good config file
-    #START_LIRCMD=false
-
-    #Don't start irexec, even if a good config file seems to exist.
-    #START_IREXEC=false
-
-    #Try to load appropriate kernel modules
-    LOAD_MODULES=true
-
-    # Run "lircd --driver=help" for a list of supported drivers.
-    DRIVER="default"
-    # usually /dev/lirc0 is the correct setting for systems using udev
-    DEVICE="/dev/lirc0"
-    MODULES="lirc_rpi"
-
-    # Default configuration files for your hardware if any
-    LIRCD_CONF=""
-    LIRCMD_CONF=""
-
-
-Finally, reboot your Rasbperry Pi::
-
-    $ sudo reboot
-
+These steps were tried on Raspberry Pi OS Trixie (32-bit) with a PiFace CAD and
+ordinary NEC remotes. Current kernels and LIRC no longer use the ``lirc_rpi``
+module or ``/etc/lirc/hardware.conf``, so the older instructions for those
+have been removed. The kernel decodes the remote and LIRC reads the key events
+(the ``devinput`` driver), which avoids ``irrecord``.
 
 .. _configuring-lirc:
 
-Configuring LIRC
-================
+1. Enable the receiver
+----------------------
 
-See also: http://www.lirc.org/html/configure.html
+On the PiFace CAD it is on GPIO 23. Add this to the end of
+``/boot/firmware/config.txt`` and reboot::
 
-lircd.conf
-----------
+    dtoverlay=gpio-ir,gpio_pin=23
 
-The ``/etc/lirc/lircd.conf`` file tells LIRC about your remote control. Since every
-remote control is different, you need to generate a different config for each
-remote. Alternatively you could try and find your remote control config file
-here: http://lirc.sourceforge.net/remotes/.
+``sudo ir-keytable`` (from ``sudo apt install ir-keytable``) should now list a
+``gpio_ir_recv`` device with ``/dev/lirc0``. Note its ``Input device``
+(``/dev/input/event0`` here).
 
-To generate your own configuration run::
+2. Install the software
+-----------------------
 
-    $ sudo irrecord -f -d /dev/lirc0 /etc/lirc/lircd.conf
+::
 
-and carefully follow the on-screen instructions. At some point it will ask you
-to enter the commands for each button you press. You can list the available
-commands (in another terminal) with::
+    $ sudo apt install gcc python3-dev liblirc-dev lirc ir-keytable
+    $ sudo pip3 install "pifacecad[ir] @ git+https://github.com/Trotter73/pifacecad"
 
-    $ irrecord --list-namespace
+3. Find your remote's codes
+---------------------------
 
-After you have finished, restart the lirc daemon (or reboot) and test your
-remote by running::
+Let the kernel decode the remote and press buttons::
+
+    $ sudo systemctl stop lircd.socket lircd
+    $ sudo ir-keytable -p all -t
+
+You should see lines like ``lirc protocol(nec): scancode = 0x411``. Press
+Ctrl-C to stop.
+
+4. Give the codes names
+-----------------------
+
+Create ``/etc/rc_keymaps/pifacecad.toml``, with one line per button (use the
+protocol and scancodes you saw)::
+
+    [[protocols]]
+    name = "pifacecad"
+    protocol = "nec"
+    [protocols.scancodes]
+    0x411 = "KEY_1"
+    0x412 = "KEY_2"
+    0x413 = "KEY_3"
+    0x414 = "KEY_4"
+
+The names are Linux key names. To have the keymap loaded automatically, edit
+``/etc/rc_maps.cfg`` and change the stock line for ``rc-rc6-mce`` (the default
+keymap of the ``gpio_ir_recv`` driver) so that it uses your file::
+
+    *       rc-rc6-mce               pifacecad.toml
+
+Apply it without rebooting, and check it::
+
+    $ sudo ir-keytable -c
+    $ sudo ir-keytable -a /etc/rc_maps.cfg -s rc0
+    $ sudo ir-keytable -t
+
+Pressing a mapped button should print ``EV_KEY ... KEY_1``.
+
+5. Point LIRC at the key events
+-------------------------------
+
+In ``/etc/lirc/lirc_options.conf`` set::
+
+    driver = devinput
+    device = /dev/input/event0
+
+using the input device from step 1. The stock ``devinput.lircd.conf`` in
+``/etc/lirc/lircd.conf.d/`` supplies the button names. Restart in this order
+(the ``lircd`` service deletes ``/run/lirc/``, and with it the socket, whenever
+it stops, so the socket unit has to be started again)::
+
+    $ sudo systemctl stop lircd.socket lircd
+    $ sudo systemctl start lircd.socket
+
+6. Test
+-------
+
+``irw`` should print a line for each button press::
 
     $ irw
+    0000000080010002 00 KEY_1 devinput-32
 
-Your commands should appear in the console.
+If it is silent after a reboot, check that ``sudo ir-keytable`` still shows
+``gpio_ir_recv`` on ``rc0`` and the same input device, since those numbers can
+change.
+
+Remotes the kernel cannot decode
+--------------------------------
+
+If ``ir-keytable -t`` shows nothing for your remote, you can record it with
+``irrecord`` instead (stop ``lircd`` first, and leave the ``driver`` in
+``lirc_options.conf`` as ``default``)::
+
+    $ irrecord -f -d /dev/lirc0 myremote
+
+then copy the file it writes to ``/etc/lirc/lircd.conf.d/``. This did not work
+for the two NEC remotes tried here, which is why the kernel route is described
+first.
 
 ~/.lircrc (or /etc/lirc/lircrc)
 -------------------------------
@@ -182,7 +186,7 @@ Here is another example that uses ``mpc`` to control `Music Player Daemon
 python-lirc
 ===========
 
-`python-lirc <https://github.com/tompreston/python-lirc>`_ is a Python
+`python-lirc <https://github.com/Trotter73/python-lirc>`_ is a Python
 extension that allows us to access configs in ~/.lircrc when LIRC receives
 a signal.
 

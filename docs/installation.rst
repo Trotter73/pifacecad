@@ -2,20 +2,22 @@
 Installation
 ############
 
-Make sure you are using the lastest version of Raspbian::
+Enable SPI (``sudo raspi-config``, Interface Options, SPI), then install
+``pifacecad`` straight from GitHub. This also installs the
+`pifacecommon fork <https://github.com/Trotter73/pifacecommon>`_ it depends on::
 
-    $ sudo apt-get update
-    $ sudo apt-get upgrade
+    $ sudo pip3 install git+https://github.com/Trotter73/pifacecad
 
-Install ``pifacecad`` (for Python 3 and 2) with the following command::
+If pip refuses with an "externally-managed-environment" error, use a
+virtualenv (``python3 -m venv --system-site-packages ~/piface-venv``) and its
+``pip`` instead.
 
-    $ sudo apt-get install python{,3}-pifacecad
+Test it, and try the programs in the ``examples`` directory of the repository::
 
-Test by running the ``sysinfo.py`` program::
+    $ python3 -c "import pifacecad; pifacecad.PiFaceCAD().lcd.write('Hello')"
 
-    $ python3 /usr/share/doc/python3-pifacecad/examples/sysinfo.py
-
-You will need to `configure the IR receiver <lirc.html#setting-up-the-infrared-receiver>`_ yourself. More examples can be found in `/usr/share/doc/python3-pifacecad/examples/` (which may need unzipping using `gunzip`).
+The infra-red receiver is optional; see :doc:`lirc` to `set it up
+<lirc.html#setting-up-the-infrared-receiver>`_.
 
 SysInfo Service
 ===============
